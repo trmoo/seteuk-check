@@ -1,0 +1,1027 @@
+<!DOCTYPE html>
+<!-- 과세특 확인 — 학생 화면 · © 2026 티쳐무 · 모든 권리 보유 -->
+<html lang="ko">
+<head>
+<meta name="robots" content="noindex">
+<script>window.GAS_FRONT = {"exec":"https://script.google.com/macros/s/AKfycby6hgdIKmxP3YnePKTeu4ZpR-tdvbBWwN2E30hKYEp-sbUlAMm8_01HWr4hXLheALHxqw/exec","page":"index","deferred":false};</script>
+<script>
+/*! gas-front.js — 깃허브 화면에서 google.script.run 을 그대로 쓰게 하는 대역 · © 2026 티쳐무 · 모든 권리 보유 · 학교 수업·업무에는 자유롭게 (LICENSE) · https://github.com/trmoo/apps-script-github-front */
+/*
+ * 앱스 스크립트 웹 앱의 화면을 깃허브 Pages 에서 띄울 때 쓴다(build-gas-front.mjs 가 페이지 맨 앞에 끼워 넣는다).
+ * 화면 코드가 부르는 google.script.run.withSuccessHandler(…).apiX(…) 를 웹 앱의 doPost 로 보낸다.
+ *
+ *   window.GAS_FRONT = { exec: '…/exec', page: 'index', deferred: true|false }
+ *
+ * ⚠ credentials: 'omit' 을 지우지 말 것 — 구글 쿠키가 실려 가면 「계정이 여러 개인 폰」 에서
+ *   주소가 …/u/숫자/… 로 바뀌는 문제가 그대로 돌아온다. 이 대역을 만든 까닭이 그것이다.
+ * ⚠ Content-Type 을 text/plain 으로 둔다 — application/json 이면 사전 요청(OPTIONS)이 생기는데
+ *   앱스 스크립트 웹 앱은 그것에 답하지 못해 막힌다.
+ *
+ * deferred: 템플릿 값(doGet 이 t.BOOT = … 로 넣던 것)이 있는 페이지는 빌드가 스크립트를 모두 「잠재워」 두고,
+ *   이 파일이 doPost 에서 값을 받아 채운 뒤 원래 차례대로 깨워 돌린다. 그동안 DOMContentLoaded · load
+ *   기다리기를 대신 받아 두었다가 다 돌린 뒤 불러 준다 — 앱 코드는 고치지 않는다.
+ */
+(function () {
+  'use strict';
+  var CFG = window.GAS_FRONT || {};
+  var EXEC = String(CFG.exec || '');
+  if (!EXEC) { console.error('gas-front: GAS_FRONT.exec 가 비어 있습니다.'); return; }
+
+  /* ── 서버에 보내기 ─────────────────────────────────────── */
+  function post(payload) {
+    return fetch(EXEC, {
+      method: 'POST',
+      credentials: 'omit',            // 구글 쿠키를 싣지 않는다 (지우지 말 것)
+      redirect: 'follow',             // 구글은 302 로 script.googleusercontent.com 에서 답을 준다
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload)
+    }).then(function (res) {
+      if (!res.ok) throw new Error('서버 응답 HTTP ' + res.status);
+      return res.text();
+    }, function () {
+      throw new Error('서버에 연결하지 못했습니다. (인터넷 연결, 또는 웹 앱의 액세스가 「모든 사용자」 인지 확인)');
+    }).then(function (txt) {
+      var o;
+      try { o = JSON.parse(txt); } catch (e) {
+        throw new Error('웹 앱이 JSON 대신 화면을 돌려주었습니다 — doPost 가 든 새 버전으로 배포했는지 확인해 주세요.');
+      }
+      if (!o || o.ok !== true) throw new Error((o && o.err) || '서버가 요청을 처리하지 못했습니다.');
+      return o.r;
+    });
+  }
+
+  function checkArg(a) {
+    if (typeof HTMLFormElement !== 'undefined' && a instanceof HTMLFormElement) {
+      throw new Error('깃허브 화면에서는 폼 요소를 그대로 보낼 수 없습니다 — 값을 꺼내 객체로 보내 주세요.');
+    }
+  }
+
+  /* ── google.script.run 대역 ─────────────────────────────── *
+   * 진짜와 같게: google.script.run 을 읽을 때마다 새 실행기를 주고, withSuccessHandler 등은
+   * 그 실행기를 고쳐 같은 실행기를 돌려준다. 처리기는 함수를 부르는 순간의 것이 쓰인다.        */
+  function newRunner() {
+    var st = { ok: null, fail: null, user: undefined };
+    var runner;
+    var methods = {
+      withSuccessHandler: function (f) { st.ok = f; return runner; },
+      withFailureHandler: function (f) { st.fail = f; return runner; },
+      withUserObject: function (u) { st.user = u; return runner; }
+    };
+    runner = new Proxy({}, {
+      get: function (t, name) {
+        if (typeof name !== 'string') return undefined;
+        if (Object.prototype.hasOwnProperty.call(methods, name)) return methods[name];
+        if (name === 'then' || name === 'toJSON' || name === 'constructor') return undefined; // await 등에 걸리지 않게
+        return function () {
+          var args = Array.prototype.slice.call(arguments);
+          args.forEach(checkArg);
+          var ok = st.ok, fail = st.fail, user = st.user;
+          post({ gasFront: 1, fn: name, args: args }).then(function (r) {
+            if (ok) ok(r, user);
+          }, function (err) {
+            if (fail) fail(err, user);
+            else console.error('google.script.run.' + name + ' 실패: ' + err.message);
+          });
+        };
+      }
+    });
+    return runner;
+  }
+
+  /* google.script.url.getLocation — 깃허브 화면에서는 이 페이지 주소 그대로 */
+  function getLocation(cb) {
+    var parameter = {}, parameters = {};
+    new URLSearchParams(location.search).forEach(function (v, k) {
+      if (!(k in parameter)) parameter[k] = v;
+      (parameters[k] = parameters[k] || []).push(v);
+    });
+    var loc = { hash: location.hash.replace(/^#/, ''), parameter: parameter, parameters: parameters };
+    setTimeout(function () { cb(loc); }, 0);
+  }
+
+  var g = window.google = window.google || {};
+  if (g.script && g.script.run) return;          // 앱스 스크립트 안에서 열렸으면 손대지 않는다
+  g.script = {};
+  Object.defineProperty(g.script, 'run', { get: newRunner, enumerable: true });
+  g.script.url = { getLocation: getLocation };
+  window.GAS_FRONT.call = function (fn, args) { return post({ gasFront: 1, fn: fn, args: args || [] }); };
+
+  if (!CFG.deferred) return;
+
+  /* ── 템플릿 값 받아 채우고 스크립트 깨우기 ────────────────── */
+  var TOK = /__GASFRONT_(RAW|ESC)_([A-Za-z_$][\w$]*)__/g;
+  function esc(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function fill(text, vars, inHtml) {
+    return text.replace(TOK, function (all, kind, name) {
+      var v = Object.prototype.hasOwnProperty.call(vars, name) ? vars[name] : '';
+      v = v == null ? '' : String(v);
+      return (kind === 'ESC' && !inHtml) ? esc(v) : v;    // HTML 글자 마디에는 글자 그대로 넣으면 이스케이프와 같다
+    });
+  }
+
+  function params() {
+    var o = {};
+    new URLSearchParams(location.search).forEach(function (v, k) { if (!(k in o)) o[k] = v; });
+    return o;
+  }
+
+  var bar = null;
+  function notice(msg, retry) {
+    if (!document.body) return;
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.setAttribute('role', 'status');
+      bar.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:2147483647;padding:12px 16px;' +
+        'background:#1f2937;color:#fff;font:600 16px/1.4 system-ui,sans-serif;text-align:center';
+      document.body.appendChild(bar);
+    }
+    bar.textContent = msg + ' ';
+    if (retry) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = '다시 시도';
+      b.style.cssText = 'margin-left:8px;padding:6px 14px;font:inherit;border-radius:8px;border:0;cursor:pointer';
+      b.onclick = retry;
+      bar.appendChild(b);
+    }
+  }
+  function clearNotice() { if (bar) { bar.remove(); bar = null; } }
+
+  function domReady() {
+    return new Promise(function (res) {
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { res(); });
+      else res();
+    });
+  }
+
+  function loadVars() {
+    return post({ gasFront: 1, fn: '__vars', page: String(CFG.page || ''), params: params() });
+  }
+
+  function fillHtml(vars) {
+    /* 스크립트 밖(제목 · 글자 · 속성)에 남은 템플릿 값 자리 */
+    var all = document.getElementsByTagName('*');
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      if (el.tagName === 'SCRIPT') continue;
+      for (var j = 0; j < el.attributes.length; j++) {
+        var at = el.attributes[j];
+        if (at.value.indexOf('__GASFRONT_') >= 0) el.setAttribute(at.name, fill(at.value, vars, true));
+      }
+      for (var c = el.firstChild; c; c = c.nextSibling) {
+        if (c.nodeType === 3 && c.nodeValue.indexOf('__GASFRONT_') >= 0) c.nodeValue = fill(c.nodeValue, vars, true);
+      }
+    }
+  }
+
+  function wake(vars) {
+    var sleepers = Array.prototype.slice.call(document.querySelectorAll('script[type="text/x-gas-front"]'));
+    var queued = [];
+    var docAdd = document.addEventListener, winAdd = window.addEventListener;
+    var onloadBefore = window.onload;
+    /* 깨우는 동안 「문서가 다 읽히면 / 다 실리면」 기다리기를 대신 받아 둔다 */
+    document.addEventListener = function (type, f, o) {
+      if (type === 'DOMContentLoaded') { queued.push({ type: type, f: f }); return; }
+      return docAdd.call(document, type, f, o);
+    };
+    window.addEventListener = function (type, f, o) {
+      if (type === 'DOMContentLoaded' || type === 'load') { queued.push({ type: type, f: f }); return; }
+      return winAdd.call(window, type, f, o);
+    };
+    function finish() {
+      document.addEventListener = docAdd;
+      window.addEventListener = winAdd;
+      queued.forEach(function (q) {
+        if (q.type === 'load' && document.readyState !== 'complete') { winAdd.call(window, 'load', q.f); return; }
+        setTimeout(function () {
+          var ev = new Event(q.type);
+          if (typeof q.f === 'function') q.f.call(q.type === 'load' ? window : document, ev);
+          else if (q.f && typeof q.f.handleEvent === 'function') q.f.handleEvent(ev);
+        }, 0);
+      });
+      if (window.onload !== onloadBefore && typeof window.onload === 'function' && document.readyState === 'complete') {
+        var f = window.onload;
+        setTimeout(function () { f.call(window, new Event('load')); }, 0);
+      }
+    }
+    var i = 0;
+    (function next() {
+      if (i >= sleepers.length) { finish(); return; }
+      var old = sleepers[i++];
+      var attrs = {};
+      try { attrs = JSON.parse(old.getAttribute('data-gf') || '{}'); } catch (e) { attrs = {}; }
+      var s = document.createElement('script');
+      Object.keys(attrs).forEach(function (k) { s.setAttribute(k, attrs[k]); });
+      if (attrs.src) {
+        s.onload = s.onerror = function () { next(); };
+        s.async = false;
+        old.parentNode.replaceChild(s, old);
+      } else {
+        s.text = fill(old.text, vars, false);
+        old.parentNode.replaceChild(s, old);   // 글자 스크립트는 넣는 순간 돈다
+        next();
+      }
+    })();
+  }
+
+  var varsP = loadVars();
+  function start() {
+    var slow = setTimeout(function () { notice('서버에서 불러오는 중…'); }, 600);
+    Promise.all([varsP, domReady()]).then(function (r) {
+      clearTimeout(slow);
+      clearNotice();
+      var vars = (r[0] && typeof r[0] === 'object') ? r[0] : {};
+      fillHtml(vars);
+      wake(vars);
+    }, function (err) {
+      clearTimeout(slow);
+      domReady().then(function () {
+        notice(err.message, function () { clearNotice(); varsP = loadVars(); start(); });
+      });
+    });
+  }
+  start();
+})();
+
+</script>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>과세특 확인</title>
+<style>
+  :root {
+    --bg: #f3f5f9; --card: #ffffff; --ink: #1d2433; --sub: #5b6475; --line: #dfe4ec;
+    --brand: #1f4e9a; --brand-soft: #e8eefb; --good: #17834a; --good-soft: #e3f5ea;
+    --warn: #b54708; --warn-soft: #fff1e5; --bad: #c0362c; --bad-soft: #fdecea;
+    --hl: #ffe27a; --hl-line: #e0a800;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink);
+    font-family: "Pretendard", "Malgun Gothic", "맑은 고딕", "Apple SD Gothic Neo", sans-serif;
+    font-size: 18px; line-height: 1.55; word-break: keep-all; overflow-wrap: anywhere; }
+  .wrap { max-width: 880px; margin: 0 auto; padding: 20px 16px 80px; }
+  header.top { display: flex; align-items: center; gap: 12px; margin: 6px 0 18px; }
+  header.top .logo { width: 46px; height: 46px; border-radius: 12px; background: var(--brand); color: #fff;
+    display: grid; place-items: center; font-size: 24px; flex: none; }
+  header.top h1 { font-size: 24px; margin: 0; line-height: 1.3; }
+  .notice { background: #fff7e6; border: 1px solid #f3d08a; color: #7a4b00; border-radius: 12px;
+    padding: 12px 16px; margin-bottom: 16px; white-space: pre-wrap; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 22px;
+    box-shadow: 0 1px 2px rgba(20, 30, 60, .04); margin-top: 16px; }
+  .card:first-child { margin-top: 0; }
+  h2 { margin: 0 0 6px; font-size: 22px; }
+  h3 { margin: 0 0 6px; font-size: 20px; }
+  p.help { margin: 0 0 14px; color: var(--sub); font-size: 16px; }
+  .hidden { display: none !important; }
+
+  /* 로그인 */
+  .login { max-width: 520px; margin: 0 auto; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  label { display: block; font-weight: 700; font-size: 16px; margin: 12px 0 6px; }
+  input, textarea { width: 100%; font: inherit; font-size: 19px; padding: 12px 14px; border: 2px solid var(--line);
+    border-radius: 12px; background: #fff; color: var(--ink); }
+  textarea { font-size: 17px; line-height: 1.5; resize: vertical; min-height: 96px; }
+  input:focus, textarea:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
+  .pw { position: relative; }
+  .pw input { padding-right: 70px; letter-spacing: 3px; font-family: Consolas, "Courier New", monospace; }
+  .pw button { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); border: 0;
+    background: var(--brand-soft); color: var(--brand); font: inherit; font-size: 14px; font-weight: 700;
+    border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+  .btn { display: block; width: 100%; margin-top: 20px; padding: 15px; border: 0; border-radius: 12px;
+    background: var(--brand); color: #fff; font: inherit; font-size: 20px; font-weight: 800; cursor: pointer; }
+  .btn:disabled { opacity: .6; cursor: wait; }
+  .btn.ghost { background: #fff; color: var(--brand); border: 2px solid var(--brand); }
+  .btn.small { display: inline-block; width: auto; margin: 0; padding: 9px 16px; font-size: 16px; }
+  .btn.good { background: var(--good); }
+  .msg { margin-top: 14px; padding: 12px 14px; border-radius: 10px; font-size: 16px; display: none; }
+  .msg.show { display: block; }
+  .msg.err { background: var(--bad-soft); color: var(--bad); }
+  .msg.info { background: var(--brand-soft); color: var(--brand); }
+  .closed { text-align: center; padding: 40px 20px; }
+  .closed .ico { font-size: 54px; }
+
+  /* 위쪽 이름 줄 */
+  .who { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+  .who .name { font-size: 21px; font-weight: 800; }
+
+  /* 과목 목록 */
+  .subj { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+  .subj .t { font-size: 22px; font-weight: 800; }
+  .subj .st { margin-top: 4px; font-size: 16px; color: var(--sub); }
+  .pill { display: inline-block; font-weight: 800; font-size: 15px; border-radius: 999px; padding: 3px 12px; }
+  .pill.todo { background: var(--brand-soft); color: var(--brand); }
+  .pill.ok { background: var(--good-soft); color: var(--good); }
+  .pill.fix { background: var(--warn-soft); color: var(--warn); }
+  .pill.wait { background: #eef0f4; color: var(--sub); }
+  .pill.stale { background: var(--bad-soft); color: var(--bad); }
+  .alldone { background: var(--good-soft); border-color: #b5e2c6; color: var(--good); font-weight: 800; text-align: center; font-size: 19px; }
+
+  /* 점검 화면 */
+  .rule { background: #fff7e6; border: 2px solid #f3d08a; border-radius: 12px; padding: 12px 16px; font-size: 16px; color: #6b4300; margin-top: 12px; }
+  .stalebox { background: var(--bad-soft); border: 1px solid #f2b8b2; border-radius: 12px; padding: 12px 16px; color: #7c241d; font-size: 16px; margin-top: 12px; }
+  .stalebox ul { margin: 8px 0 0; padding-left: 20px; }
+  .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 10px 0 12px; }
+  .markbtn { border: 2px solid var(--hl-line); background: #fff8d6; color: #6b4d00; font: inherit; font-weight: 800;
+    font-size: 17px; border-radius: 12px; padding: 10px 16px; cursor: pointer; }
+  .markbtn.on { background: var(--hl-line); color: #fff; }
+  /* 안내 글은 글 상자 위에 두지 않는다 — 폰에서 줄이 바뀌면 글이 밀려 엉뚱한 낱말이 눌린다 */
+  .guide { font-weight: 700; color: #8a5a00; font-size: 15px; margin-top: 6px; }
+  .guide:empty { display: none; }
+  .markbar { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); width: min(760px, calc(100vw - 20px));
+    background: #6b4d00; color: #fff; border-radius: 14px; padding: 12px 14px; z-index: 55; display: flex; gap: 10px;
+    align-items: center; box-shadow: 0 6px 20px rgba(0,0,0,.28); font-size: 17px; font-weight: 700; }
+  .markbar span { flex: 1; }
+  .markbar button { border: 0; background: #fff; color: #6b4d00; font: inherit; font-size: 15px; font-weight: 800;
+    border-radius: 10px; padding: 8px 12px; cursor: pointer; white-space: nowrap; }
+  body.marking { padding-bottom: 96px; }
+  body.marking .toast { bottom: 100px; }
+  .text { font-size: 19px; line-height: 2.15; white-space: pre-wrap; border: 2px solid var(--line); border-radius: 12px;
+    padding: 14px 16px; background: #fcfcfd; user-select: none; -webkit-user-select: none; }
+  .text.marking { border: 2px dashed var(--hl-line); background: #fffdf2; }
+  .w { border-radius: 4px; padding: 2px 0; cursor: default; }
+  .text.marking .w { cursor: pointer; }
+  .text.marking .w:hover { background: #fff1b8; }
+  .w.m { background: var(--hl); box-shadow: 0 2px 0 var(--hl-line); cursor: pointer; }
+  .w.pend { background: #ffcf8a; outline: 2px solid #e08a00; }
+  .w.cur { background: #ffcf8a; box-shadow: 0 2px 0 #e08a00; }
+  .tag { display: inline-block; vertical-align: super; font-size: 12px; line-height: 1; font-weight: 900; color: #fff;
+    background: var(--hl-line); border-radius: 999px; padding: 2px 5px; margin-right: 2px; }
+  .count { color: var(--sub); font-size: 15px; margin-top: 6px; text-align: right; }
+
+  /* 표시 상자 */
+  .editor { border: 2px solid var(--hl-line); background: #fffbea; border-radius: 14px; padding: 16px; margin-top: 14px; }
+  .editor .quote { font-size: 18px; font-weight: 700; background: var(--hl); border-radius: 6px; padding: 2px 6px; }
+  .kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0 4px; }
+  .kinds button { text-align: left; border: 2px solid var(--line); background: #fff; color: var(--ink); font: inherit; font-size: 15px;
+    border-radius: 10px; padding: 8px 10px; cursor: pointer; line-height: 1.35; }
+  .kinds button.on { border-color: var(--brand); background: var(--brand-soft); color: var(--brand); font-weight: 800; }
+  .ed-btns { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+  .ed-btns .del { background: #fff; color: var(--bad); border: 2px solid var(--bad); }
+  .marks { list-style: none; margin: 12px 0 0; padding: 0; }
+  .marks li { border: 1px solid var(--line); border-left: 5px solid var(--hl-line); border-radius: 10px; padding: 10px 12px; margin-top: 8px; cursor: pointer; background: #fff; }
+  .marks li .q { font-weight: 700; }
+  .marks li .k { color: var(--sub); font-size: 14px; }
+  .marks li .n { margin-top: 4px; white-space: pre-wrap; font-size: 16px; }
+
+  /* 체크리스트 */
+  .check { border-bottom: 1px solid var(--line); padding: 14px 0; }
+  .check:last-child { border-bottom: 0; }
+  .check .q { font-weight: 800; font-size: 18px; }
+  .check .s { color: var(--sub); font-size: 15px; }
+  .check .ans { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .check .ans button { flex: 1 1 140px; border: 2px solid var(--line); background: #fff; color: var(--ink); font: inherit; font-size: 16px;
+    font-weight: 700; border-radius: 10px; padding: 10px; cursor: pointer; }
+  .check .ans button.okon { border-color: var(--good); background: var(--good-soft); color: var(--good); }
+  .check .ans button.isson { border-color: var(--warn); background: var(--warn-soft); color: var(--warn); }
+  .check .hint { margin-top: 8px; font-size: 15px; color: var(--warn); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .check .hint button { border: 0; background: var(--warn); color: #fff; font: inherit; font-size: 14px; font-weight: 700; border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+  .check .have { margin-top: 6px; font-size: 15px; color: var(--sub); }
+  .num { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--brand); color: #fff;
+    font-size: 15px; font-weight: 900; margin-right: 6px; vertical-align: 2px; }
+
+  .sum { font-size: 17px; margin: 0 0 6px; }
+  .problems { margin: 8px 0 0; padding-left: 20px; color: var(--bad); font-size: 16px; }
+  .done-ico { font-size: 56px; text-align: center; }
+  .done ul { padding-left: 20px; }
+  .foot { margin-top: 26px; text-align: center; color: var(--sub); font-size: 14px; }
+
+  /* 확인 창 · 알림 */
+  .modal { position: fixed; inset: 0; background: rgba(15, 20, 35, .45); display: grid; place-items: center; padding: 16px; z-index: 50; }
+  .modal .box { background: #fff; border-radius: 16px; max-width: 520px; width: 100%; padding: 22px; max-height: 85vh; overflow: auto; }
+  .modal .box .body { white-space: pre-wrap; font-size: 17px; }
+  .modal .row { display: flex; gap: 10px; margin-top: 18px; }
+  .modal .row .btn { margin: 0; }
+  .toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: #1d2433; color: #fff; border-radius: 12px;
+    padding: 12px 18px; font-size: 16px; z-index: 60; max-width: 92vw; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
+  @media (max-width: 560px) {
+    html, body { font-size: 17px; }
+    .card { padding: 16px; border-radius: 14px; }
+    header.top h1 { font-size: 20px; }
+    .kinds { grid-template-columns: 1fr; }
+    .text { font-size: 18px; padding: 12px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="logo" aria-hidden="true">📝</div>
+    <h1 id="title">과세특 확인</h1>
+  </header>
+  <div id="notice" class="notice hidden"></div>
+
+  <!-- 로그인 -->
+  <section id="viewLogin" class="card login hidden">
+    <h2>내 과세특 확인하기</h2>
+    <p class="help">선생님께 받은 비밀번호 쪽지를 보고 네 칸을 모두 채우세요.<br>수행평가 점수 확인 때 받은 비밀번호가 있으면 그것을 그대로 씁니다.</p>
+    <form id="form" autocomplete="off">
+      <div class="row2">
+        <div><label for="ban">반</label><input id="ban" inputmode="numeric" pattern="[0-9]*" maxlength="2" placeholder="예: 6"></div>
+        <div><label for="num">번호</label><input id="num" inputmode="numeric" pattern="[0-9]*" maxlength="2" placeholder="예: 12"></div>
+      </div>
+      <label for="name">이름</label>
+      <input id="name" maxlength="40" placeholder="예: 홍길동">
+      <label for="pw">비밀번호 (5자리)</label>
+      <div class="pw">
+        <input id="pw" type="password" maxlength="12" autocapitalize="characters" spellcheck="false" placeholder="•••••">
+        <button type="button" id="pwToggle">보기</button>
+      </div>
+      <button class="btn" id="go" type="submit">들어가기</button>
+      <div id="msg" class="msg" role="alert"></div>
+    </form>
+  </section>
+
+  <!-- 닫힘 -->
+  <section id="viewClosed" class="card closed hidden">
+    <div class="ico">⏸</div>
+    <h2>지금은 과세특 확인 기간이 아닙니다</h2>
+    <p class="help">선생님 안내를 기다려 주세요.</p>
+  </section>
+
+  <!-- 과목 목록 -->
+  <section id="viewList" class="hidden">
+    <div class="who"><div class="name" id="who"></div><button class="btn ghost small" type="button" data-logout>나가기</button></div>
+    <p class="help">과목을 하나씩 골라 과세특을 읽고 체크리스트를 점검해 제출하세요. 과목마다 따로 제출합니다.</p>
+    <div id="list"></div>
+  </section>
+
+  <!-- 점검 -->
+  <section id="viewCheck" class="hidden">
+    <div class="who">
+      <button class="btn ghost small" type="button" id="back">← 과목 목록</button>
+      <button class="btn ghost small" type="button" data-logout>나가기</button>
+    </div>
+
+    <div class="card">
+      <h2 id="ckTitle"></h2>
+      <div id="stale" class="stalebox hidden"></div>
+      <div class="rule">✏️ <b>고칠 부분이 있으면 직접 고쳐 쓰지 말고</b>, 해당 부분에 표시하고 무엇이 틀렸는지 적어서 제출하세요.</div>
+      <div class="toolbar">
+        <button type="button" class="markbtn" id="markBtn">🖍 고칠 부분 표시하기</button>
+      </div>
+      <div id="text" class="text" aria-label="내 과세특"></div>
+      <div class="guide" id="guide"></div>
+      <div class="count" id="count"></div>
+      <div id="editor" class="editor hidden"></div>
+      <ul id="marks" class="marks"></ul>
+    </div>
+
+    <div class="card">
+      <h3>체크리스트</h3>
+      <p class="help">하나씩 읽고 골라 주세요. 「고칠 곳 있어요」를 고르면 위 글에서 그 부분을 표시해야 합니다.</p>
+      <div id="checks"></div>
+    </div>
+
+    <div class="card">
+      <h3>그 밖에 하고 싶은 말 <span class="help">(선택)</span></h3>
+      <p class="help">빠진 활동이 있거나 선생님께 따로 말하고 싶은 것이 있으면 적어 주세요.</p>
+      <textarea id="memo" maxlength="500" placeholder="없으면 비워 두세요."></textarea>
+    </div>
+
+    <div class="card">
+      <p class="sum" id="sum"></p>
+      <ul class="problems" id="problems"></ul>
+      <button class="btn" type="button" id="submit">제출하기</button>
+    </div>
+  </section>
+
+  <!-- 제출 끝 -->
+  <section id="viewDone" class="hidden">
+    <div class="card done">
+      <div class="done-ico" id="doneIco">✅</div>
+      <h2 id="doneTitle" style="text-align:center"></h2>
+      <div id="doneBody"></div>
+      <button class="btn" type="button" id="doneNext"></button>
+      <button class="btn ghost" type="button" id="doneList">과목 목록으로</button>
+    </div>
+  </section>
+
+  <p class="foot">다 본 뒤에는 꼭 <b>[나가기]</b>를 눌러 주세요. 15분 동안 아무것도 안 하면 저절로 나갑니다.<br>© 2026 티쳐무</p>
+</div>
+
+<div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="box">
+    <h3 id="mTitle"></h3>
+    <div class="body" id="mBody"></div>
+    <div class="row"><button class="btn ghost" type="button" id="mNo">취소</button><button class="btn" type="button" id="mYes">확인</button></div>
+  </div>
+</div>
+<div id="markbar" class="markbar hidden" role="status"><span id="markGuide"></span><button type="button" id="markStop">✕ 그만두기</button></div>
+<div id="toast" class="toast hidden" role="status"></div>
+
+<script>
+  // ───────── 체크리스트 — 서버(Code.gs)의 CHECKS 와 차례가 같아야 한다 ─────────
+  var CHECKS = [
+    { q: '내가 실제로 한 활동이 맞나요?', s: '다른 친구의 내용이 섞이지 않았는지 확인해요.', k: '내 활동이 아니에요' },
+    { q: '주제, 제목, 내용이 사실과 같나요?', s: '탐구 주제, 발표 제목, 만든 결과물을 확인해요.', k: '주제·제목·내용이 사실과 달라요' },
+    { q: '책 제목, 저자, 용어, 숫자가 정확한가요?', s: '', k: '책 제목·저자·용어·숫자가 틀렸어요' },
+    { q: '학원, 대학 이름, 교외 대회, 자격증, 회사·제품 이름이 들어가 있지 않나요?', s: '', k: '학원·대학·교외 대회·자격증·회사·제품 이름이 있어요' },
+    { q: '부모님 직업이나 다른 친구 이름이 들어가 있지 않나요?', s: '', k: '부모님 직업·친구 이름이 있어요' },
+    { q: '맞춤법, 띄어쓰기, 오타가 없나요?', s: '', k: '맞춤법·띄어쓰기·오타' },
+    { q: '소리 내어 읽었을 때 어색하거나 뜻이 이상한 문장이 없나요?', s: '', k: '어색하거나 뜻이 이상한 문장' },
+    { q: '기호, 영어, 수식이 깨지지 않았나요?', s: '', k: '기호·영어·수식이 깨졌어요' }
+  ];
+  var OTHER = CHECKS.length;            // 표시 종류 8 = 그 밖의 문제
+  var KIND_NAMES = CHECKS.map(function (c) { return c.k; }).concat(['그 밖의 문제']);
+  var MAX_MARKS = 30, MAX_NOTE = 300;
+  var IDLE_MS = 15 * 60 * 1000;         // 공용 컴퓨터 — 15분 동안 가만히 있으면 화면을 지운다
+  var DRAFT = 'seteuk:';                // 쓰던 내용(이 탭에만, sessionStorage)
+
+  // ───────── 상태 ─────────
+  var $ = function (id) { return document.getElementById(id); };
+  var cred = null;      // 로그인 정보 — 제출할 때 서버가 다시 확인한다. 메모리에만 둔다
+  var student = null, subjects = [], cur = null;
+  var draft = null;     // { checks: [null|'ok'|'issue' …8], marks: [{s,e,kind,note}], memo }
+  var marking = false, pend = null;          // 표시 고르기 — 첫 낱말
+  var edit = null;      // 열린 표시 상자 { idx(-1 새 것), s, e, kind, note }
+  var presetKind = null;
+  var words = [];
+  var idleTimer = null, toastTimer = null;
+
+  var VIEWS = ['viewLogin', 'viewClosed', 'viewList', 'viewCheck', 'viewDone'];
+  function show(view) {
+    VIEWS.forEach(function (v) { $(v).classList.toggle('hidden', v !== view); });
+    marking = false; pend = null; syncBar();
+    window.scrollTo(0, 0);
+  }
+  function message(text, kind) {
+    var m = $('msg');
+    m.textContent = text || '';
+    m.className = 'msg' + (text ? ' show ' + (kind || 'err') : '');
+  }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function toast(text) {
+    var t = $('toast');
+    t.textContent = text;
+    t.classList.remove('hidden');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.classList.add('hidden'); }, 3200);
+  }
+  /** 확인 창 — 브라우저 기본 confirm 은 주소가 함께 떠서 쓰지 않는다 */
+  function ask(title, body, yesText, onYes) {
+    $('mTitle').textContent = title;
+    $('mBody').innerHTML = body;
+    $('mYes').textContent = yesText || '확인';
+    $('modal').classList.remove('hidden');
+    $('mYes').onclick = function () { $('modal').classList.add('hidden'); onYes(); };
+    $('mNo').onclick = function () { $('modal').classList.add('hidden'); };
+  }
+
+  // ───────── 시작 ─────────
+  google.script.run
+    .withSuccessHandler(function (st) {
+      $('title').textContent = st.title;
+      if (st.notice) { $('notice').textContent = st.notice; $('notice').classList.remove('hidden'); }
+      show(st.open ? 'viewLogin' : 'viewClosed');
+      if (st.open) $('ban').focus();
+    })
+    .withFailureHandler(function () { show('viewLogin'); message('서버에 연결하지 못했습니다. 잠시 뒤 새로 고침해 주세요.'); })
+    .apiStatus();
+
+  $('pwToggle').addEventListener('click', function () {
+    var p = $('pw'), on = p.type === 'password';
+    p.type = on ? 'text' : 'password';
+    this.textContent = on ? '숨기기' : '보기';
+  });
+
+  $('form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var form = { ban: $('ban').value.trim(), num: $('num').value.trim(), name: $('name').value.trim(), pw: $('pw').value.trim() };
+    if (!form.ban || !form.num || !form.name || !form.pw) { message('네 칸을 모두 채워 주세요.'); return; }
+    $('go').disabled = true; $('go').textContent = '확인하는 중…';
+    message('');
+    google.script.run
+      .withSuccessHandler(function (res) {
+        $('go').disabled = false; $('go').textContent = '들어가기';
+        if (!res || !res.ok) { message(res ? res.msg : '잠시 뒤 다시 해 보세요.'); if (res && !res.locked) $('pw').select(); return; }
+        $('pw').value = '';
+        cred = form;
+        student = res.student;
+        subjects = res.subjects;
+        $('who').textContent = student.grade + '학년 ' + student.ban + '반 ' + student.num + '번 ' + student.name;
+        renderList();
+        touch();
+      })
+      .withFailureHandler(function () {
+        $('go').disabled = false; $('go').textContent = '들어가기';
+        message('서버에 연결하지 못했습니다. 잠시 뒤 다시 눌러 주세요.');
+      })
+      .apiLogin(form);
+  });
+
+  document.querySelectorAll('[data-logout]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      if (cur && dirty()) {
+        ask('나갈까요?', '아직 제출하지 않은 점검 내용이 있습니다.\n나가면 쓰던 내용이 지워집니다.', '나가기', function () { logout(true); });
+      } else logout(true);
+    });
+  });
+  /** wipe — 직접 나가면 쓰던 내용도 지운다(공용 컴퓨터). 저절로 나갈 때는 이 탭에 남겨 둔다 */
+  function logout(wipe) {
+    clearTimeout(idleTimer);
+    if (wipe) clearDrafts();
+    cred = null; student = null; subjects = []; cur = null; draft = null;
+    $('list').innerHTML = ''; $('text').innerHTML = ''; $('who').textContent = '';
+    ['ban', 'num', 'name', 'pw'].forEach(function (id) { $(id).value = ''; });
+    message('');
+    show('viewLogin');
+  }
+  function touch() {
+    if (!cred) return;
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(function () {
+      logout(false);
+      message('15분 동안 움직임이 없어 화면을 지웠습니다. 다시 들어오면 쓰던 내용이 이어집니다.', 'info');
+    }, IDLE_MS);
+  }
+  ['click', 'keydown', 'scroll', 'touchstart', 'input'].forEach(function (ev) { window.addEventListener(ev, touch, { passive: true }); });
+  window.addEventListener('beforeunload', function (e) {
+    if (cur && dirty() && !$('viewCheck').classList.contains('hidden')) { e.preventDefault(); e.returnValue = ''; }
+  });
+
+  // ───────── 과목 목록 ─────────
+  function statusOf(sub) {
+    if (!sub.ready) return { cls: 'wait', text: '준비 중이에요' };
+    if (!sub.sub) return { cls: 'todo', text: '점검 전' };
+    if (sub.sub.stale) return { cls: 'stale', text: '🔄 선생님이 고친 글을 다시 확인해 주세요' };
+    if (sub.sub.result === '이상 없음') return { cls: 'ok', text: '✔ 이상 없음으로 제출' };
+    return { cls: 'fix', text: '✏️ 고칠 곳 ' + sub.sub.marks.length + '곳 제출' };
+  }
+  function renderList() {
+    var box = $('list');
+    box.innerHTML = '';
+    var ready = subjects.filter(function (s) { return s.ready; });
+    var done = ready.filter(function (s) { return s.sub && !s.sub.stale; });
+    if (ready.length && done.length === ready.length) {
+      box.appendChild(el('<div class="card alldone">🎉 점검할 과목을 모두 제출했어요. 고칠 것이 생기면 마감 전까지 다시 낼 수 있어요.</div>'));
+    }
+    subjects.forEach(function (sub, i) {
+      var st = statusOf(sub);
+      var extra = sub.sub && sub.ready ? '제출 ' + sub.sub.count + '번 · 마지막 ' + esc(when(sub.sub.at)) : '';
+      var btn = !sub.ready ? '' :
+        '<button class="btn small' + (sub.sub && !sub.sub.stale ? ' ghost' : '') + '" type="button">' +
+        (sub.sub ? (sub.sub.stale ? '다시 점검하기' : '다시 보기 · 고치기') : '점검하기') + '</button>';
+      var card = el('<div class="card subj"><div><div class="t">' + esc(sub.subject) + '</div>' +
+        '<div class="st"><span class="pill ' + st.cls + '">' + st.text + '</span>' + (extra ? ' &nbsp;' + extra : '') +
+        (sub.ready ? '' : '<br>선생님이 과세특을 올리면 여기서 점검할 수 있어요.') + '</div></div>' + btn + '</div>');
+      var b = card.querySelector('button');
+      if (b) b.addEventListener('click', function () { openSubject(i); });
+      box.appendChild(card);
+    });
+    show('viewList');
+  }
+  function when(s) {
+    var d = new Date(s);
+    if (isNaN(d)) return String(s || '');
+    return (d.getMonth() + 1) + '월 ' + d.getDate() + '일 ' + d.getHours() + ':' + ('0' + d.getMinutes()).slice(-2);
+  }
+  function el(html) { var d = document.createElement('div'); d.innerHTML = html; return d.firstElementChild; }
+
+  // ───────── 쓰던 내용(이 탭) ─────────
+  function draftKey() { return DRAFT + student.grade + '-' + student.ban + '-' + student.num + ':' + cur.subject + ':' + cur.sig; }
+  function saveDraft() { try { sessionStorage.setItem(draftKey(), JSON.stringify(draft)); } catch (e) { /* 저장 못 해도 괜찮다 */ } }
+  function clearDraft() { try { sessionStorage.removeItem(draftKey()); } catch (e) { /* 그대로 */ } }
+  function clearDrafts() {
+    try {
+      Object.keys(sessionStorage).forEach(function (k) { if (k.indexOf(DRAFT) === 0) sessionStorage.removeItem(k); });
+    } catch (e) { /* 그대로 */ }
+  }
+  function blank() { return { checks: CHECKS.map(function () { return null; }), marks: [], memo: '' }; }
+  /** 제출한 것과 지금 쓰던 것이 다른가 */
+  function dirty() {
+    if (!cur || !draft) return false;
+    var base = cur.sub && !cur.sub.stale ? { checks: cur.sub.checks, marks: cur.sub.marks, memo: cur.sub.memo } : blank();
+    return JSON.stringify(norm(base)) !== JSON.stringify(norm(draft));
+  }
+  function norm(d) {
+    return { c: d.checks, m: d.marks.map(function (m) { return [m.s, m.e, m.kind, m.note]; }), memo: d.memo || '' };
+  }
+
+  // ───────── 점검 화면 ─────────
+  function openSubject(i) {
+    cur = subjects[i];
+    marking = false; pend = null; edit = null; presetKind = null;
+    var saved = null;
+    try { saved = JSON.parse(sessionStorage.getItem(draftKey()) || 'null'); } catch (e) { saved = null; }
+    if (saved && saved.checks && saved.checks.length === CHECKS.length) draft = saved;
+    else if (cur.sub && !cur.sub.stale) draft = JSON.parse(JSON.stringify({ checks: cur.sub.checks, marks: cur.sub.marks, memo: cur.sub.memo }));
+    else draft = blank();
+
+    $('ckTitle').textContent = cur.subject + ' 과세특';
+    var stale = $('stale');
+    if (cur.sub && cur.sub.stale) {
+      var items = (cur.sub.marks || []).map(function (m, k) {
+        return '<li>「' + esc(cur.sub.quotes[k] || '') + '」 → ' + esc(m.note) + '</li>';
+      }).join('');
+      stale.innerHTML = '🔄 <b>제출한 뒤 선생님이 과세특을 고쳤어요.</b> 바뀐 글을 처음부터 다시 점검해서 제출해 주세요.' +
+        (items ? '<br>지난번에 표시한 곳 — 잘 고쳐졌는지 보세요.<ul>' + items + '</ul>' : '') +
+        (cur.sub.memo ? '<br>지난번에 남긴 말: ' + esc(cur.sub.memo) : '');
+      stale.classList.remove('hidden');
+    } else stale.classList.add('hidden');
+
+    words = [];
+    var box = $('text');
+    box.innerHTML = '';
+    var re = /\S+/g, last = 0, m;
+    while ((m = re.exec(cur.text))) {
+      if (m.index > last) box.appendChild(document.createTextNode(cur.text.slice(last, m.index)));
+      var span = document.createElement('span');
+      span.className = 'w';
+      span.dataset.i = words.length;
+      span.textContent = m[0];
+      box.appendChild(span);
+      words.push(m[0]);
+      last = m.index + m[0].length;
+    }
+    if (last < cur.text.length) box.appendChild(document.createTextNode(cur.text.slice(last)));
+    $('count').textContent = '글자 ' + cur.text.length + '자 · 어절 ' + words.length + '개';
+    $('memo').value = draft.memo || '';
+    renderAll();
+    show('viewCheck');
+  }
+
+  $('back').addEventListener('click', function () { cur = null; draft = null; renderList(); });
+
+  $('memo').addEventListener('input', function () { draft.memo = this.value; saveDraft(); renderSummary(); });
+
+  $('markBtn').addEventListener('click', function () {
+    if (edit) { toast('먼저 아래 표시 상자를 저장하거나 취소해 주세요.'); return; }
+    setMarking(!marking);
+  });
+  function syncBar() {
+    $('markbar').classList.toggle('hidden', !marking);
+    document.body.classList.toggle('marking', marking);
+    if (marking) $('markGuide').textContent = pend === null
+      ? '① 고칠 부분의 첫 낱말을 누르세요' + (presetKind !== null ? ' (' + (presetKind + 1) + '번 항목)' : '')
+      : '② 마지막 낱말을 누르세요 (한 낱말이면 같은 낱말을 한 번 더)';
+  }
+  $('markStop').addEventListener('click', function () { setMarking(false); });
+  function setMarking(on) {
+    marking = on; pend = null;
+    if (!on) presetKind = null;
+    renderText();
+  }
+
+  $('text').addEventListener('click', function (e) {
+    var w = e.target.closest('.w');
+    if (!w) return;
+    var i = Number(w.dataset.i);
+    if (marking) {
+      if (pend === null) { pend = i; renderText(); return; }
+      var s = Math.min(pend, i), en = Math.max(pend, i);
+      var hit = draft.marks.filter(function (mk) { return mk.s <= en && s <= mk.e; });
+      if (hit.length) { pend = null; renderText(); toast('이미 표시한 곳과 겹쳐요. 겹치지 않게 다시 골라 주세요.'); return; }
+      if (draft.marks.length >= MAX_MARKS) { setMarking(false); toast('표시는 ' + MAX_MARKS + '곳까지 할 수 있어요.'); return; }
+      var kind = presetKind;
+      marking = false; pend = null;
+      openEditor({ idx: -1, s: s, e: en, kind: kind, note: '' });
+      return;
+    }
+    if (edit) return;
+    var k = markAt(i);
+    if (k >= 0) openEditor({ idx: k, s: draft.marks[k].s, e: draft.marks[k].e, kind: draft.marks[k].kind, note: draft.marks[k].note });
+  });
+  function markAt(i) {
+    for (var k = 0; k < draft.marks.length; k++) if (draft.marks[k].s <= i && i <= draft.marks[k].e) return k;
+    return -1;
+  }
+  function quoteOf(s, e) { return words.slice(s, e + 1).join(' '); }
+
+  function openEditor(x) {
+    edit = x;
+    presetKind = null;
+    clearTimeout(toastTimer); $('toast').classList.add('hidden');   // 알림이 [저장] 단추를 가리지 않게
+    renderAll();
+    $('editor').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    var ta = $('edNote');
+    if (ta && edit.kind !== null) ta.focus({ preventScroll: true });
+  }
+
+  function renderEditor() {
+    var box = $('editor');
+    if (!edit) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+    box.classList.remove('hidden');
+    var kinds = KIND_NAMES.map(function (n, k) {
+      return '<button type="button" data-k="' + k + '"' + (edit.kind === k ? ' class="on"' : '') + '>' +
+        (k < OTHER ? (k + 1) + '. ' : '') + esc(n) + '</button>';
+    }).join('');
+    box.innerHTML =
+      '<div><b>' + (edit.idx < 0 ? '새로 표시한 곳' : (edit.idx + 1) + '번 표시') + '</b> &nbsp;<span class="quote">' + esc(quoteOf(edit.s, edit.e)) + '</span></div>' +
+      '<label>어떤 문제인가요?</label><div class="kinds">' + kinds + '</div>' +
+      '<label for="edNote">무엇이 틀렸나요? 어떻게 고치면 좋을지도 적어 주세요.</label>' +
+      '<textarea id="edNote" maxlength="' + MAX_NOTE + '" placeholder="예: 발표 제목은 「…」 였어요. / 이 활동은 제가 하지 않았어요."></textarea>' +
+      '<div class="ed-btns"><button class="btn small" type="button" id="edSave">저장</button>' +
+      '<button class="btn small ghost" type="button" id="edCancel">취소</button>' +
+      (edit.idx >= 0 ? '<button class="btn small del" type="button" id="edDel">표시 지우기</button>' : '') + '</div>';
+    $('edNote').value = edit.note || '';
+    $('edNote').addEventListener('input', function () { edit.note = this.value; });
+    box.querySelectorAll('.kinds button').forEach(function (b) {
+      b.addEventListener('click', function () { edit.kind = Number(b.dataset.k); edit.note = $('edNote').value; renderEditor(); $('edNote').focus({ preventScroll: true }); });
+    });
+    $('edSave').addEventListener('click', saveEdit);
+    $('edCancel').addEventListener('click', function () { edit = null; renderAll(); });
+    if ($('edDel')) $('edDel').addEventListener('click', function () {
+      var k = edit.idx;
+      ask('표시 지우기', '「' + esc(quoteOf(edit.s, edit.e)) + '」 표시를 지울까요?', '지우기', function () {
+        draft.marks.splice(k, 1);
+        edit = null; saveDraft(); renderAll();
+      });
+    });
+  }
+  function saveEdit() {
+    var note = $('edNote').value.trim();
+    if (edit.kind === null || edit.kind === undefined) { toast('어떤 문제인지 하나 골라 주세요.'); return; }
+    if (!note) { toast('무엇이 틀렸는지 적어 주세요.'); $('edNote').focus(); return; }
+    var mk = { s: edit.s, e: edit.e, kind: edit.kind, note: note };
+    if (edit.idx >= 0) draft.marks[edit.idx] = mk; else draft.marks.push(mk);
+    draft.marks.sort(function (a, b) { return a.s - b.s; });
+    if (mk.kind < OTHER) draft.checks[mk.kind] = 'issue';   // 표시하면 그 항목은 「고칠 곳 있어요」
+    edit = null;
+    saveDraft();
+    renderAll();
+    toast('표시를 저장했어요.');
+  }
+
+  function renderAll() { renderText(); renderEditor(); renderMarks(); renderChecks(); renderSummary(); }
+
+  function renderText() {
+    var box = $('text');
+    box.classList.toggle('marking', marking);
+    var b = $('markBtn');
+    b.classList.toggle('on', marking);
+    b.textContent = marking ? '✕ 표시 그만두기' : '🖍 고칠 부분 표시하기';
+    // 표시 중 안내는 화면 아래 고정 띠에 — 글 상자 위아래 배치가 바뀌지 않게
+    $('guide').textContent = (!marking && draft.marks.length) ? '노란 부분을 누르면 표시를 고칠 수 있어요' : '';
+    syncBar();
+    var tagAt = {};
+    draft.marks.forEach(function (mk, k) { tagAt[mk.s] = k + 1; });
+    box.querySelectorAll('.w').forEach(function (w) {
+      var i = Number(w.dataset.i);
+      var k = markAt(i);
+      w.classList.toggle('m', k >= 0);
+      w.classList.toggle('pend', pend === i);
+      w.classList.toggle('cur', !!edit && edit.s <= i && i <= edit.e);
+      var old = w.querySelector('.tag');
+      if (old) old.remove();
+      if (tagAt[i]) {
+        var t = document.createElement('span');
+        t.className = 'tag'; t.textContent = tagAt[i];
+        w.insertBefore(t, w.firstChild);
+      }
+    });
+  }
+
+  function renderMarks() {
+    var ul = $('marks');
+    ul.innerHTML = '';
+    draft.marks.forEach(function (mk, k) {
+      var li = el('<li><div><span class="q">' + (k + 1) + '. 「' + esc(quoteOf(mk.s, mk.e)) + '」</span> <span class="k">' + esc(KIND_NAMES[mk.kind]) + '</span></div>' +
+        '<div class="n">→ ' + esc(mk.note) + '</div></li>');
+      li.addEventListener('click', function () {
+        if (edit) { toast('먼저 열린 표시 상자를 저장하거나 취소해 주세요.'); return; }
+        if (marking) setMarking(false);
+        openEditor({ idx: k, s: mk.s, e: mk.e, kind: mk.kind, note: mk.note });
+      });
+      ul.appendChild(li);
+    });
+  }
+
+  function renderChecks() {
+    var box = $('checks');
+    box.innerHTML = '';
+    CHECKS.forEach(function (c, k) {
+      var n = draft.marks.filter(function (mk) { return mk.kind === k; }).length;
+      var v = draft.checks[k];
+      var item = el('<div class="check"><div class="q"><span class="num">' + (k + 1) + '</span>' + esc(c.q) + '</div>' +
+        (c.s ? '<div class="s">' + esc(c.s) + '</div>' : '') +
+        '<div class="ans"><button type="button" data-v="ok"' + (v === 'ok' ? ' class="okon"' : '') + '>✔ 문제없어요</button>' +
+        '<button type="button" data-v="issue"' + (v === 'issue' ? ' class="isson"' : '') + '>✏️ 고칠 곳 있어요</button></div></div>');
+      if (v === 'issue' && !n) {
+        var hint = el('<div class="hint">⚠ 위 글에서 고칠 부분을 표시해 주세요. <button type="button">이 항목 표시하러 가기</button></div>');
+        hint.querySelector('button').addEventListener('click', function () { goMark(k); });
+        item.appendChild(hint);
+      } else if (n) {
+        item.appendChild(el('<div class="have">표시한 곳 ' + n + '곳</div>'));
+      }
+      item.querySelectorAll('.ans button').forEach(function (b) {
+        b.addEventListener('click', function () {
+          if (b.dataset.v === 'ok' && n) { toast('이 항목으로 표시한 곳이 ' + n + '곳 있어요. 표시를 지우거나 종류를 바꾼 뒤 고를 수 있어요.'); return; }
+          draft.checks[k] = b.dataset.v;
+          saveDraft();
+          renderChecks(); renderSummary();
+          if (b.dataset.v === 'issue' && !n) goMark(k);
+        });
+      });
+      box.appendChild(item);
+    });
+  }
+  function goMark(k) {
+    if (edit) { toast('먼저 열린 표시 상자를 저장하거나 취소해 주세요.'); return; }
+    presetKind = k;
+    marking = true; pend = null;
+    renderText();
+    $('text').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  /** 제출하기 전에 빠진 것 — 서버(validate_)와 같은 규칙 */
+  function problems() {
+    var out = [];
+    var left = draft.checks.map(function (v, k) { return v ? 0 : k + 1; }).filter(Boolean);
+    if (left.length) out.push('체크리스트 ' + left.join(', ') + '번을 골라 주세요.');
+    CHECKS.forEach(function (c, k) {
+      var n = draft.marks.filter(function (mk) { return mk.kind === k; }).length;
+      if (draft.checks[k] === 'issue' && !n) out.push(k + 1 + '번을 「고칠 곳 있어요」로 골랐어요. 글에서 그 부분을 표시해 주세요.');
+    });
+    if (edit) out.push('열려 있는 표시 상자를 저장하거나 취소해 주세요.');
+    return out;
+  }
+  function renderSummary() {
+    var n = draft.marks.length;
+    var picked = draft.checks.filter(Boolean).length;
+    $('sum').innerHTML = '체크리스트 <b>' + picked + ' / ' + CHECKS.length + '</b> 골랐어요 · 표시한 곳 <b>' + n + '곳</b>' +
+      (cur.sub && !cur.sub.stale ? '<br><span class="help">이미 제출했어요(' + cur.sub.count + '번). 고쳐서 다시 내면 마지막에 낸 것으로 바뀝니다.</span>' : '');
+    var p = problems();
+    $('problems').innerHTML = p.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('');
+    var sb = $('submit');
+    sb.textContent = n ? '✏️ 고칠 곳 ' + n + '곳 제출하기' : '✔ 이상 없음으로 제출하기';
+    sb.classList.toggle('good', !n);
+  }
+
+  $('submit').addEventListener('click', function () {
+    var p = problems();
+    if (p.length) { toast(p[0]); $('problems').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+    var n = draft.marks.length;
+    var body = n
+      ? '<b>' + esc(cur.subject) + '</b> 과세특에 고칠 곳 <b>' + n + '곳</b>을 제출합니다.<ul>' +
+        draft.marks.map(function (mk) { return '<li>「' + esc(quoteOf(mk.s, mk.e)) + '」 → ' + esc(mk.note) + '</li>'; }).join('') + '</ul>'
+      : '<b>' + esc(cur.subject) + '</b> 과세특을 끝까지 읽고 8가지를 모두 확인했나요?\n<b>이상 없음</b>으로 제출합니다.';
+    ask('제출할까요?', body, '제출하기', send);
+  });
+
+  function send() {
+    var sb = $('submit');
+    sb.disabled = true; sb.textContent = '제출하는 중…';
+    var subject = cur.subject;
+    var data = { subject: subject, sig: cur.sig, checks: draft.checks, marks: draft.marks, memo: draft.memo || '' };
+    google.script.run
+      .withSuccessHandler(function (res) {
+        sb.disabled = false;
+        if (!res || !res.ok) {
+          renderSummary();
+          if (res && res.stale) {
+            clearDraft();
+            subjects = res.subjects;
+            var i = indexOf(subject);
+            ask('글이 바뀌었어요', esc(res.msg), '다시 점검하기', function () { openSubject(i); });
+            $('mNo').classList.add('hidden');
+            $('mYes').addEventListener('click', function () { $('mNo').classList.remove('hidden'); }, { once: true });
+            return;
+          }
+          toast(res ? res.msg : '잠시 뒤 다시 눌러 주세요.');
+          if (res && res.locked) logout(false);
+          return;
+        }
+        clearDraft();
+        subjects = res.subjects;
+        showDone(subject, res);
+      })
+      .withFailureHandler(function () {
+        sb.disabled = false; renderSummary();
+        toast('서버에 연결하지 못했습니다. 쓰던 내용은 남아 있으니 잠시 뒤 다시 눌러 주세요.');
+      })
+      .apiSubmit(cred, data);
+  }
+  function indexOf(name) {
+    for (var i = 0; i < subjects.length; i++) if (subjects[i].subject === name) return i;
+    return 0;
+  }
+
+  function showDone(subject, res) {
+    var ok = res.result === '이상 없음';
+    $('doneIco').textContent = ok ? '✅' : '📨';
+    $('doneTitle').textContent = subject + ' — ' + (ok ? '이상 없음으로 제출했어요' : '고칠 곳을 제출했어요');
+    $('doneBody').innerHTML = ok
+      ? '<p class="help" style="text-align:center">고마워요! 마감 전에 다시 보고 싶으면 과목 목록에서 언제든 열 수 있어요.</p>'
+      : '<p class="help" style="text-align:center">선생님이 확인하고 고칩니다. 고친 글이 올라오면 과목 목록에 「다시 확인」 표시가 떠요.</p>';
+    var next = -1;
+    subjects.forEach(function (s, i) { if (next < 0 && s.ready && (!s.sub || s.sub.stale)) next = i; });
+    var nb = $('doneNext');
+    if (next >= 0) {
+      nb.classList.remove('hidden');
+      nb.textContent = '다음 과목 점검하기 — ' + subjects[next].subject;
+      nb.onclick = function () { openSubject(next); };
+    } else nb.classList.add('hidden');
+    cur = null; draft = null;
+    show('viewDone');
+  }
+  $('doneList').addEventListener('click', renderList);
+</script>
+</body>
+</html>
